@@ -885,6 +885,34 @@ func (r *Handler) ensureWorkspacePVC(ctx context.Context, run *templateRun) (*co
 	return pvc, nil
 }
 
+// releaseWorkspaces deletes the workspace PVCs of a Destroy Workflow that has succeeded. Such a
+// run outlives its instance as the record of the destruction, so nothing deletes it, and its
+// claims would keep their disk for good; nothing reads them again (the states live in the
+// backend). The status keeps their names: a delete step that runs Terraform recreates the claim.
+func (r *Handler) releaseWorkspaces(ctx context.Context, workflow *dinovav1alpha1.Workflow) error {
+	for _, template := range workflow.Status.Templates {
+		if template.WorkspacePVCName == "" {
+			continue
+		}
+		pvc := &corev1.PersistentVolumeClaim{}
+		err := r.Get(ctx, types.NamespacedName{Namespace: workflow.Namespace, Name: template.WorkspacePVCName}, pvc)
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !pvc.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(pvc, workflow) {
+			continue
+		}
+		if err := r.Delete(ctx, pvc); client.IgnoreNotFound(err) != nil {
+			return err
+		}
+		logf.FromContext(ctx).Info("Released the workspace of a finished destroy", "pvc", pvc.Name)
+	}
+	return nil
+}
+
 func pollCondition(response []byte, poll *dinovav1alpha1.WorkflowPoll) (bool, error) {
 	var value any
 	if err := json.Unmarshal(response, &value); err != nil {

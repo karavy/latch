@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -72,6 +73,19 @@ var _ = Describe("Workflow Terraform destroy", func() {
 		workflow = destroy.reconcile()
 		Expect(stepStatus(workflow, "net").Phase).To(Equal(apiCallPhaseSucceeded))
 		Expect(workflow.Status.Phase).To(Equal(apiCallPhaseSucceeded))
+
+		By("releasing the workspace, while the Workflow stays as the record of the destruction")
+		claim := workflow.Status.Templates[0].WorkspacePVCName
+		Expect(claim).NotTo(BeEmpty())
+		workflow = destroy.reconcile()
+		Expect(workflow.Status.Templates[0].WorkspacePVCName).To(Equal(claim))
+		pvc := &corev1.PersistentVolumeClaim{}
+		err := k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: claim}, pvc)
+		if err == nil {
+			Expect(pvc.DeletionTimestamp).NotTo(BeNil(), "the claim is being deleted")
+		} else {
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}
 	})
 
 	It("skips the steps that have nothing to destroy", func() {

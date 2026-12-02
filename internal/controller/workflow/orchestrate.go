@@ -43,6 +43,9 @@ func (r *Handler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result,
 		}
 		return ctrl.Result{Requeue: true}, nil
 	}
+	if workflow.Status.Phase == workflowPhaseSucceeded && terraformMode(workflow) == terraform.ModeDestroy {
+		return ctrl.Result{}, r.releaseWorkspaces(ctx, workflow)
+	}
 	if workflow.Status.Phase == workflowPhaseSucceeded || workflow.Status.Phase == workflowPhaseFailed || workflow.Status.Phase == workflowPhaseUnknown {
 		return ctrl.Result{}, nil
 	}
